@@ -18,6 +18,10 @@ app.use(express.json({ limit: '10mb' }));
 app.use(express.urlencoded({ extended: true }));
 app.use(cookieParser());
 
+app.get('/api', (req, res) => {
+    return res.status(200).json({ message: "Welcome to BarbaeQ" })
+})
+
 app.use('/api/auth', authRoutes);
 app.use('/api/shops', shopRoutes);
 app.use('/api/appointments', appointmentRoutes);
