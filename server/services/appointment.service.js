@@ -88,9 +88,10 @@ export const bookAppointment = async (customerId, data) => {
     .populate({
       path: 'barberId',
       populate: { path: 'userId', select: 'name avatar' }
-    });
+    })
+    .read('primary');
 
-  const position = await getQueuePosition(appointment._id);
+  const position = await getQueuePosition(appointment._id, { readPrimary: true });
 
   return {
     appointment: populated,
@@ -146,7 +147,7 @@ export const createWalkIn = async (barberUserId, data) => {
     { path: 'barberId', populate: { path: 'userId', select: 'name avatar' } }
   ]);
 
-  const queuePosition = await getQueuePosition(appointment._id.toString());
+  const queuePosition = await getQueuePosition(appointment._id.toString(), { readPrimary: true });
 
   return { appointment, queuePosition };
 };

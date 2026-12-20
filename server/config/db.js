@@ -3,7 +3,9 @@ import { env } from './env.js';
 
 export const connectDB = async () => {
   try {
-    await mongoose.connect(env.MONGODB_URI);
+    await mongoose.connect(env.MONGODB_URI, {
+      readPreference: 'secondaryPreferred'
+    });
     console.log(`MongoDB Connected`);
   } catch (error) {
     console.error(`Error: ${error.message}`);

@@ -352,7 +352,9 @@ export const updateBarber = async (barberId, ownerId, data) => {
     await User.findByIdAndUpdate(barber.userId, userUpdate, { runValidators: true });
   }
 
-  const updatedBarber = await Barber.findById(barberId).populate('userId', 'name email phone avatar');
+  const updatedBarber = await Barber.findById(barberId)
+    .populate('userId', 'name email phone avatar')
+    .read('primary');
   return updatedBarber;
 };
 

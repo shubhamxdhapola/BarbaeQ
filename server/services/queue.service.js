@@ -17,7 +17,7 @@ export const generateQueueNumber = async (barberId) => {
   const latestAppointment = await Appointment.findOne({
     barberId: new Types.ObjectId(barberId),
     bookedAt: { $gte: start, $lte: end }
-  }).sort({ queueNumber: -1 });
+  }).sort({ queueNumber: -1 }).read('primary');
 
   return latestAppointment ? latestAppointment.queueNumber + 1 : 1;
 };
@@ -61,17 +61,21 @@ export const getBarberQueueInfo = async (barberId) => {
   return { currentCustomer, queueLength, estimatedWait };
 };
 
-export const calculateEstimatedWait = async (barberId, queueNumber) => {
+export const calculateEstimatedWait = async (barberId, queueNumber, options = {}) => {
   if (!queueNumber || typeof queueNumber !== 'number') {
     return 0;
   }
 
+  const readPref = options.readPrimary ? 'primary' : null;
+
   try {
-    const priorAppointments = await Appointment.find({
+    const priorQuery = Appointment.find({
       barberId: new Types.ObjectId(barberId),
       status: { $in: [AppointmentStatus.WAITING, AppointmentStatus.IN_SERVICE] },
       queueNumber: { $lt: queueNumber }
     });
+    if (readPref) priorQuery.read(readPref);
+    const priorAppointments = await priorQuery;
 
     let estimatedWait = 0;
     let inServiceAppt = null;
@@ -92,7 +96,9 @@ export const calculateEstimatedWait = async (barberId, queueNumber) => {
       estimatedWait += inServiceAppt.serviceDuration || 0;
     }
 
-    const barber = await Barber.findById(barberId);
+    const barberQuery = Barber.findById(barberId);
+    if (readPref) barberQuery.read(readPref);
+    const barber = await barberQuery;
     if (barber && barber.delayMinutes) {
       estimatedWait += barber.delayMinutes;
     }
@@ -104,23 +110,29 @@ export const calculateEstimatedWait = async (barberId, queueNumber) => {
   }
 };
 
-export const getQueuePosition = async (appointmentId) => {
-  const appointment = await Appointment.findById(appointmentId);
+export const getQueuePosition = async (appointmentId, options = {}) => {
+  const readPref = options.readPrimary ? 'primary' : null;
+
+  const apptQuery = Appointment.findById(appointmentId);
+  if (readPref) apptQuery.read(readPref);
+  const appointment = await apptQuery;
   if (!appointment) throw new Error('Appointment not found');
 
   if (appointment.status === AppointmentStatus.PENDING_APPROVAL || !appointment.queueNumber) {
     return { position: 0, peopleAhead: 0, estimatedWait: 0 };
   }
 
-  const count = await Appointment.countDocuments({
+  const countQuery = Appointment.countDocuments({
     barberId: appointment.barberId,
     status: { $in: [AppointmentStatus.WAITING, AppointmentStatus.IN_SERVICE] },
     queueNumber: { $lte: appointment.queueNumber }
   });
+  if (readPref) countQuery.read(readPref);
+  const count = await countQuery;
 
   const position = count;
   const peopleAhead = Math.max(0, position - 1);
-  const estimatedWait = await calculateEstimatedWait(appointment.barberId.toString(), appointment.queueNumber);
+  const estimatedWait = await calculateEstimatedWait(appointment.barberId.toString(), appointment.queueNumber, options);
 
   return { position, peopleAhead, estimatedWait };
 };

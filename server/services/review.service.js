@@ -23,7 +23,7 @@ export const recalculateAverages = async (shopId, barberId) => {
           reviewCount: { $sum: 1 },
         },
       },
-    ]);
+    ]).read('primary');
 
     if (shopStats.length > 0) {
       await Shop.findByIdAndUpdate(shopId, {
@@ -45,7 +45,7 @@ export const recalculateAverages = async (shopId, barberId) => {
           reviewCount: { $sum: 1 },
         },
       },
-    ]);
+    ]).read('primary');
 
     if (barberStats.length > 0) {
       await Barber.findByIdAndUpdate(barberId, {

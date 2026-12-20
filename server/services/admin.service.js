@@ -66,7 +66,8 @@ export const approveShop = async (shopId, approverUserId) => {
 
   return Shop.findById(shopId)
     .populate('ownerId', 'name email phone avatar')
-    .populate('approvedBy', 'name email role avatar');
+    .populate('approvedBy', 'name email role avatar')
+    .read('primary');
 };
 
 export const rejectShop = async (shopId, rejecterUserId) => {
@@ -90,7 +91,8 @@ export const rejectShop = async (shopId, rejecterUserId) => {
 
   return Shop.findById(shopId)
     .populate('ownerId', 'name email phone avatar')
-    .populate('rejectedBy', 'name email role avatar');
+    .populate('rejectedBy', 'name email role avatar')
+    .read('primary');
 };
 
 export const toggleShopActive = async (shopId) => {
@@ -157,7 +159,8 @@ export const toggleShopActive = async (shopId) => {
 
   return Shop.findById(shopId)
     .populate('ownerId', 'name email phone avatar')
-    .populate('approvedBy', 'name email role avatar');
+    .populate('approvedBy', 'name email role avatar')
+    .read('primary');
 };
 
 export const deleteShop = async (shopId) => {
