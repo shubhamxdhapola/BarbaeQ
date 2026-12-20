@@ -3,6 +3,7 @@ import { Shop } from '../models/Shop.js';
 import { User } from '../models/User.js';
 import { ShopStatus, UserRole } from '../utils/constants.js';
 import mongoose from 'mongoose';
+import { CACHE_KEYS, getCache, setCache, getCacheVersion, bumpCacheVersion } from '../utils/cache.js';
 
 export const addBarber = async (shopId, ownerId, data) => {
   const shop = await Shop.findOne({ _id: shopId, ownerId });
@@ -150,6 +151,8 @@ export const addBarber = async (shopId, ownerId, data) => {
     });
   }
 
+  await bumpCacheVersion(CACHE_KEYS.shopBarbersVer(shop._id.toString()));
+
   return {
     _id: barber._id,
     shopId: barber.shopId,
@@ -172,6 +175,15 @@ export const getShopBarbers = async (shopId, options = {}) => {
     error.statusCode = 400;
     throw error;
   }
+
+  const page = options.page ? parseInt(options.page, 10) : null;
+  const limit = options.limit !== undefined ? (options.limit === 'all' ? null : parseInt(options.limit, 10) || 10) : (options.page ? 10 : null);
+  const activeFlag = Boolean(options.activeOnly);
+
+  const ver = await getCacheVersion(CACHE_KEYS.shopBarbersVer(shopId));
+  const cacheKey = `cache:shop:${shopId}:barbers:v${ver}:active=${activeFlag}:page=${page || 'all'}:limit=${limit ?? 'all'}`;
+  const cached = await getCache(cacheKey);
+  if (cached) return cached;
 
   const shop = await Shop.findById(shopId);
   if (!shop || shop.isActive === false) {
@@ -196,9 +208,6 @@ export const getShopBarbers = async (shopId, options = {}) => {
     query.isActive = true;
   }
 
-  const page = options.page ? parseInt(options.page, 10) : null;
-  const limit = options.limit !== undefined ? (options.limit === 'all' ? null : parseInt(options.limit, 10) || 10) : (options.page ? 10 : null);
-
   if (page && limit) {
     const skip = (page - 1) * limit;
     const [barbers, total] = await Promise.all([
@@ -210,7 +219,7 @@ export const getShopBarbers = async (shopId, options = {}) => {
       Barber.countDocuments(query)
     ]);
 
-    return {
+    const result = {
       barbers,
       pagination: {
         total,
@@ -219,13 +228,15 @@ export const getShopBarbers = async (shopId, options = {}) => {
         totalPages: Math.ceil(total / limit)
       }
     };
+    await setCache(cacheKey, result, 60);
+    return result;
   }
 
   const barbers = await Barber.find(query)
     .populate('userId', 'name email phone avatar')
     .sort({ createdAt: -1 });
 
-  return {
+  const result = {
     barbers,
     pagination: {
       total: barbers.length,
@@ -234,6 +245,8 @@ export const getShopBarbers = async (shopId, options = {}) => {
       totalPages: 1
     }
   };
+  await setCache(cacheKey, result, 60);
+  return result;
 };
 
 export const updateBarber = async (barberId, ownerId, data) => {
@@ -355,6 +368,7 @@ export const updateBarber = async (barberId, ownerId, data) => {
   const updatedBarber = await Barber.findById(barberId)
     .populate('userId', 'name email phone avatar')
     .read('primary');
+  await bumpCacheVersion(CACHE_KEYS.shopBarbersVer(barber.shopId._id.toString()));
   return updatedBarber;
 };
 
@@ -398,6 +412,7 @@ export const deleteBarber = async (barberId, ownerId) => {
     }
   }
 
+  await bumpCacheVersion(CACHE_KEYS.shopBarbersVer(barber.shopId._id.toString()));
   return { message: 'Barber removed successfully' };
 };
 
@@ -432,6 +447,10 @@ export const toggleAvailability = async (userId, isAvailable) => {
 
   barber.isAvailable = requestedAvailable;
   await barber.save();
+  const shopIdStr = (barber.shopId?._id || barber.shopId)?.toString();
+  if (shopIdStr) {
+    await bumpCacheVersion(CACHE_KEYS.shopBarbersVer(shopIdStr));
+  }
   return barber;
 };
 
@@ -444,6 +463,7 @@ export const getMyBarberProfile = async (userId) => {
   if (barber && barber.shopId && barber.shopId.isOpen === false && barber.isAvailable) {
     barber.isAvailable = false;
     await barber.save();
+    await bumpCacheVersion(CACHE_KEYS.shopBarbersVer(barber.shopId._id.toString()));
   }
 
   return barber;

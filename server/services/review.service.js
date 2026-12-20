@@ -4,6 +4,7 @@ import { Appointment } from '../models/Appointment.js';
 import { Shop } from '../models/Shop.js';
 import { Barber } from '../models/Barber.js';
 import { AppointmentStatus } from '../utils/constants.js';
+import { CACHE_KEYS, getCache, setCache, getCacheVersion, bumpCacheVersion, invalidateShopCaches } from '../utils/cache.js';
 
 const createError = (message, statusCode = 400) => {
   const err = new Error(message);
@@ -105,6 +106,14 @@ export const createOrUpdateReview = async (customerId, data) => {
   // Recalculate averages for shop and barber
   await recalculateAverages(shopId, barberId);
 
+  await Promise.all([
+    invalidateShopCaches(shopId, { includeBarbers: true }),
+    bumpCacheVersion([
+      CACHE_KEYS.shopReviewsVer(shopId.toString()),
+      CACHE_KEYS.barberReviewsVer,
+    ]),
+  ]);
+
   return review;
 };
 
@@ -128,6 +137,16 @@ export const getCustomerReviews = async (customerId) => {
 };
 
 export const getShopReviews = async (shopId, options = {}) => {
+  const page = options.page ? parseInt(options.page, 10) : null;
+  const limit = options.limit !== undefined ? (options.limit === 'all' ? null : parseInt(options.limit, 10) || 10) : (options.page ? 10 : null);
+  const barberFilter = options.barberId || 'ALL';
+  const starFilter = options.star || 'ALL';
+
+  const ver = await getCacheVersion(CACHE_KEYS.shopReviewsVer(shopId));
+  const cacheKey = `cache:shop:${shopId}:reviews:v${ver}:barber=${barberFilter}:star=${starFilter}:page=${page || 'all'}:limit=${limit ?? 'all'}`;
+  const cached = await getCache(cacheKey);
+  if (cached) return cached;
+
   const query = { shopId: new Types.ObjectId(shopId) };
   if (options.barberId && options.barberId !== 'ALL') {
     query.barberId = new Types.ObjectId(options.barberId);
@@ -135,9 +154,6 @@ export const getShopReviews = async (shopId, options = {}) => {
   if (options.star && options.star !== 'ALL') {
     query.shopRating = Number(options.star);
   }
-
-  const page = options.page ? parseInt(options.page, 10) : null;
-  const limit = options.limit !== undefined ? (options.limit === 'all' ? null : parseInt(options.limit, 10) || 10) : (options.page ? 10 : null);
 
   if (page && limit) {
     const skip = (page - 1) * limit;
@@ -151,7 +167,7 @@ export const getShopReviews = async (shopId, options = {}) => {
       Review.countDocuments(query)
     ]);
 
-    return {
+    const result = {
       reviews,
       pagination: {
         total,
@@ -160,6 +176,8 @@ export const getShopReviews = async (shopId, options = {}) => {
         totalPages: Math.ceil(total / limit)
       }
     };
+    await setCache(cacheKey, result, 120);
+    return result;
   }
 
   const reviews = await Review.find(query)
@@ -167,7 +185,7 @@ export const getShopReviews = async (shopId, options = {}) => {
     .populate({ path: 'barberId', populate: { path: 'userId', select: 'name avatar' } })
     .sort({ updatedAt: -1, createdAt: -1 });
 
-  return {
+  const result = {
     reviews,
     pagination: {
       total: reviews.length,
@@ -176,19 +194,29 @@ export const getShopReviews = async (shopId, options = {}) => {
       totalPages: 1
     }
   };
+  await setCache(cacheKey, result, 120);
+  return result;
 };
 
 export const getBarberReviews = async (barberId) => {
+  const ver = await getCacheVersion(CACHE_KEYS.barberReviewsVer);
+  const cacheKey = `cache:barber:${barberId}:reviews:v${ver}`;
+  const cached = await getCache(cacheKey);
+  if (cached) return cached;
+
   const barber = await Barber.findById(barberId);
   if (!barber) return [];
 
   const allBarbers = barber.userId ? await Barber.find({ userId: barber.userId }) : [barber];
   const barberIds = allBarbers.map(b => b._id);
 
-  return Review.find({ barberId: { $in: barberIds } })
+  const reviews = await Review.find({ barberId: { $in: barberIds } })
     .populate('customerId', 'name avatar')
     .populate('shopId', 'name address')
     .sort({ createdAt: -1 });
+
+  await setCache(cacheKey, reviews, 120);
+  return reviews;
 };
 
 export const getMyBarberReviews = async (userId) => {

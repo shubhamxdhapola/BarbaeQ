@@ -2,6 +2,7 @@ import { Service } from '../models/Service.js';
 import { Shop } from '../models/Shop.js';
 import { ShopStatus } from '../utils/constants.js';
 import mongoose from 'mongoose';
+import { CACHE_KEYS, getCache, setCache, getCacheVersion, bumpCacheVersion } from '../utils/cache.js';
 
 export const addService = async (shopId, ownerId, data) => {
   const shop = await Shop.findOne({ _id: shopId, ownerId });
@@ -28,6 +29,8 @@ export const addService = async (shopId, ownerId, data) => {
     shopId
   });
 
+  await bumpCacheVersion(CACHE_KEYS.shopServicesVer(shopId.toString()));
+
   return service;
 };
 
@@ -38,13 +41,19 @@ export const getShopServices = async (shopId, options = {}) => {
     throw error;
   }
 
+  const page = options.page ? parseInt(options.page, 10) : null;
+  const limit = options.limit !== undefined ? (options.limit === 'all' ? null : parseInt(options.limit, 10) || 10) : (options.page ? 10 : null);
+  const activeFlag = Boolean(options.activeOnly);
+
+  const ver = await getCacheVersion(CACHE_KEYS.shopServicesVer(shopId));
+  const cacheKey = `cache:shop:${shopId}:services:v${ver}:active=${activeFlag}:page=${page || 'all'}:limit=${limit ?? 'all'}`;
+  const cached = await getCache(cacheKey);
+  if (cached) return cached;
+
   const query = { shopId };
   if (options.activeOnly) {
     query.isActive = true;
   }
-
-  const page = options.page ? parseInt(options.page, 10) : null;
-  const limit = options.limit !== undefined ? (options.limit === 'all' ? null : parseInt(options.limit, 10) || 10) : (options.page ? 10 : null);
 
   if (page && limit) {
     const skip = (page - 1) * limit;
@@ -56,7 +65,7 @@ export const getShopServices = async (shopId, options = {}) => {
       Service.countDocuments(query)
     ]);
 
-    return {
+    const result = {
       services,
       pagination: {
         total,
@@ -65,10 +74,12 @@ export const getShopServices = async (shopId, options = {}) => {
         totalPages: Math.ceil(total / limit)
       }
     };
+    await setCache(cacheKey, result, 300);
+    return result;
   }
 
   const services = await Service.find(query).sort({ createdAt: -1 });
-  return {
+  const result = {
     services,
     pagination: {
       total: services.length,
@@ -77,6 +88,8 @@ export const getShopServices = async (shopId, options = {}) => {
       totalPages: 1
     }
   };
+  await setCache(cacheKey, result, 300);
+  return result;
 };
 
 export const updateService = async (serviceId, ownerId, data) => {
@@ -102,6 +115,8 @@ export const updateService = async (serviceId, ownerId, data) => {
   Object.assign(service, data);
   await service.save();
 
+  await bumpCacheVersion(CACHE_KEYS.shopServicesVer(service.shopId._id.toString()));
+
   return service;
 };
 
@@ -126,5 +141,6 @@ export const deleteService = async (serviceId, ownerId) => {
   }
 
   await Service.deleteOne({ _id: serviceId });
+  await bumpCacheVersion(CACHE_KEYS.shopServicesVer(service.shopId._id.toString()));
   return { message: 'Service deleted successfully' };
 };

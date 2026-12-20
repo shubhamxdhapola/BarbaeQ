@@ -50,6 +50,7 @@ services:
       - JWT_SECRET=${JWT_SECRET}
       - JWT_EXPIRE=${JWT_EXPIRE}
       - CLIENT_URL=${CLIENT_URL}
+      - REDIS_URL=${REDIS_URL}
       - CLOUDINARY_CLOUD_NAME=${CLOUDINARY_CLOUD_NAME}
       - CLOUDINARY_API_KEY=${CLOUDINARY_API_KEY}
       - CLOUDINARY_API_SECRET=${CLOUDINARY_API_SECRET}
@@ -57,6 +58,8 @@ services:
     depends_on:
       mongo-init:
         condition: service_completed_successfully
+      redis:
+        condition: service_healthy
 
     restart: unless-stopped
 
@@ -130,6 +133,20 @@ services:
         done
     restart: "no"
 
+  redis:
+    image: redis:7-alpine
+    container_name: barbaeq-redis
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: [ "CMD", "redis-cli", "ping" ]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    restart: unless-stopped
+
 
 volumes:
   mongo1_data:
@@ -137,3 +154,4 @@ volumes:
   mongo3_data:
   client_node_modules:
   server_node_modules:
+  redis_data:

@@ -13,6 +13,7 @@ dotenv.config();
 const envSchema = z.object({
   PORT: z.string().default('5000'),
   MONGODB_URI: z.string().min(1, 'MONGODB_URI is required'),
+  REDIS_URL: z.string().optional().default(''),
   JWT_SECRET: z.string().min(1, 'JWT_SECRET is required'),
   JWT_EXPIRE: z.string().default('7d'),
   CLOUDINARY_CLOUD_NAME: z.string().default(''),

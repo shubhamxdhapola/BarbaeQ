@@ -3,6 +3,7 @@ import { User } from '../models/User.js';
 import { Barber } from '../models/Barber.js';
 import { Service } from '../models/Service.js';
 import { ShopStatus, UserRole } from '../utils/constants.js';
+import { invalidateShopCaches } from '../utils/cache.js';
 
 export const getPendingShops = async () => {
   return Shop.find({ status: ShopStatus.PENDING }).populate('ownerId', 'name email phone avatar').sort({ createdAt: -1 });
@@ -64,6 +65,8 @@ export const approveShop = async (shopId, approverUserId) => {
   shop.isActive = true;
   await shop.save();
 
+  await invalidateShopCaches(shopId);
+
   return Shop.findById(shopId)
     .populate('ownerId', 'name email phone avatar')
     .populate('approvedBy', 'name email role avatar')
@@ -88,6 +91,8 @@ export const rejectShop = async (shopId, rejecterUserId) => {
   shop.rejectedBy = rejecterUserId;
   shop.rejectedAt = new Date();
   await shop.save();
+
+  await invalidateShopCaches(shopId);
 
   return Shop.findById(shopId)
     .populate('ownerId', 'name email phone avatar')
@@ -157,6 +162,8 @@ export const toggleShopActive = async (shopId) => {
     }
   }
 
+  await invalidateShopCaches(shopId, { includeBarbers: true });
+
   return Shop.findById(shopId)
     .populate('ownerId', 'name email phone avatar')
     .populate('approvedBy', 'name email role avatar')
@@ -174,6 +181,8 @@ export const deleteShop = async (shopId) => {
   await Barber.deleteMany({ shopId });
   await Service.deleteMany({ shopId });
   await Shop.deleteOne({ _id: shopId });
+
+  await invalidateShopCaches(shopId, { includeBarbers: true, includeServices: true });
 
   return { message: 'Shop deleted successfully' };
 };

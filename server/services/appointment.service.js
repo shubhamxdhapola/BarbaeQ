@@ -5,6 +5,7 @@ import { Barber } from '../models/Barber.js';
 import { Service } from '../models/Service.js';
 import { AppointmentStatus, AppointmentSource, ShopStatus } from '../utils/constants.js';
 import { generateQueueNumber, getQueuePosition, calculateEstimatedWait } from './queue.service.js';
+import { CACHE_KEYS, getCache, setCache, getCacheVersion, bumpCacheVersion } from '../utils/cache.js';
 
 export const getDateFilterFromRange = (range = 'today') => {
   if (range === 'all') {
@@ -93,6 +94,8 @@ export const bookAppointment = async (customerId, data) => {
 
   const position = await getQueuePosition(appointment._id, { readPrimary: true });
 
+  await bumpCacheVersion(CACHE_KEYS.shopAppointmentsVer(data.shopId.toString()));
+
   return {
     appointment: populated,
     queuePosition: position
@@ -149,6 +152,8 @@ export const createWalkIn = async (barberUserId, data) => {
 
   const queuePosition = await getQueuePosition(appointment._id.toString(), { readPrimary: true });
 
+  await bumpCacheVersion(CACHE_KEYS.shopAppointmentsVer(barber.shopId.toString()));
+
   return { appointment, queuePosition };
 };
 
@@ -179,6 +184,8 @@ export const approveAppointment = async (appointmentId, userId) => {
   appointment.queueNumber = queueNumber;
   appointment.status = AppointmentStatus.WAITING;
   await appointment.save();
+
+  await bumpCacheVersion(CACHE_KEYS.shopAppointmentsVer(appointment.shopId.toString()));
 
   return appointment.populate([
     { path: 'shopId', select: 'name address' },
@@ -215,6 +222,8 @@ export const rejectAppointment = async (appointmentId, userId) => {
   appointment.rejectedBy = isBarber ? 'BARBER' : 'SHOP_OWNER';
   appointment.cancelledAt = new Date();
   await appointment.save();
+
+  await bumpCacheVersion(CACHE_KEYS.shopAppointmentsVer(appointment.shopId.toString()));
 
   return appointment;
 };
@@ -299,6 +308,8 @@ export const cancelAppointment = async (appointmentId, userId) => {
   appointment.cancelledAt = new Date();
   await appointment.save();
 
+  await bumpCacheVersion(CACHE_KEYS.shopAppointmentsVer(appointment.shopId.toString()));
+
   return appointment;
 };
 
@@ -339,6 +350,8 @@ export const startService = async (appointmentId, barberUserId) => {
   appointment.startedAt = new Date();
   await appointment.save();
 
+  await bumpCacheVersion(CACHE_KEYS.shopAppointmentsVer(appointment.shopId.toString()));
+
   return appointment;
 };
 
@@ -370,6 +383,8 @@ export const completeService = async (appointmentId, barberUserId) => {
   appointment.completedAt = new Date();
   await appointment.save();
 
+  await bumpCacheVersion(CACHE_KEYS.shopAppointmentsVer(appointment.shopId.toString()));
+
   return appointment;
 };
 
@@ -399,6 +414,8 @@ export const markNoShow = async (appointmentId, barberUserId) => {
 
   appointment.status = AppointmentStatus.NO_SHOW;
   await appointment.save();
+
+  await bumpCacheVersion(CACHE_KEYS.shopAppointmentsVer(appointment.shopId.toString()));
 
   return appointment;
 };
@@ -466,6 +483,11 @@ export const getShopAppointments = async (shopId, ownerId, options = {}) => {
     : (page ? 10 : null);
   const status = typeof options === 'object' && options.status && options.status !== 'ALL' ? options.status : null;
 
+  const ver = await getCacheVersion(CACHE_KEYS.shopAppointmentsVer(shopIdStr));
+  const cacheKey = `cache:shop:${shopIdStr}:appointments:v${ver}:range=${range}:status=${status || 'ALL'}:page=${page || 'all'}:limit=${limit ?? 'all'}`;
+  const cached = await getCache(cacheKey);
+  if (cached) return cached;
+
   const query = { shopId: new Types.ObjectId(shopId) };
   const dateFilter = getDateFilterFromRange(range);
   if (dateFilter) {
@@ -490,7 +512,7 @@ export const getShopAppointments = async (shopId, ownerId, options = {}) => {
       Appointment.countDocuments(query)
     ]);
 
-    return {
+    const result = {
       appointments,
       pagination: {
         total,
@@ -499,6 +521,8 @@ export const getShopAppointments = async (shopId, ownerId, options = {}) => {
         totalPages: Math.ceil(total / limit)
       }
     };
+    await setCache(cacheKey, result, 60);
+    return result;
   }
 
   const appointments = await Appointment.find(query)
@@ -509,7 +533,7 @@ export const getShopAppointments = async (shopId, ownerId, options = {}) => {
       { path: 'serviceId', select: 'name' }
     ]);
 
-  return {
+  const result = {
     appointments,
     pagination: {
       total: appointments.length,
@@ -518,4 +542,6 @@ export const getShopAppointments = async (shopId, ownerId, options = {}) => {
       totalPages: 1
     }
   };
+  await setCache(cacheKey, result, 60);
+  return result;
 };

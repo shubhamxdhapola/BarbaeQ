@@ -2,6 +2,7 @@ import { Shop } from '../models/Shop.js';
 import { Barber } from '../models/Barber.js';
 import { ShopStatus } from '../utils/constants.js';
 import mongoose from 'mongoose';
+import { CACHE_KEYS, getCache, setCache, getCacheVersion, invalidateShopCaches } from '../utils/cache.js';
 
 const formatCity = (cityName) => {
   if (!cityName) return '';
@@ -86,6 +87,14 @@ export const createShop = async (ownerId, data, files) => {
 };
 
 export const getApprovedShops = async (city, search) => {
+  const normalizedCity = city?.trim().toLowerCase() || 'all';
+  const normalizedSearch = search?.trim().toLowerCase() || '';
+  const ver = await getCacheVersion(CACHE_KEYS.approvedShopsVer);
+  const cacheKey = `cache:shops:approved:v${ver}:city=${normalizedCity}:search=${normalizedSearch}`;
+
+  const cached = await getCache(cacheKey);
+  if (cached) return cached;
+
   // Exclude shops that have been deactivated by Admin (isActive: false)
   const query = { status: ShopStatus.APPROVED, isActive: { $ne: false } };
   
@@ -115,7 +124,9 @@ export const getApprovedShops = async (city, search) => {
     }
   }
 
-  return Shop.find(query).select('-documents').populate('ownerId', 'name email');
+  const shops = await Shop.find(query).select('-documents').populate('ownerId', 'name email');
+  await setCache(cacheKey, shops, 120);
+  return shops;
 };
 
 export const getShopById = async (shopId) => {
@@ -124,6 +135,10 @@ export const getShopById = async (shopId) => {
     error.statusCode = 400;
     throw error;
   }
+
+  const cacheKey = CACHE_KEYS.shopDetail(shopId);
+  const cached = await getCache(cacheKey);
+  if (cached) return cached;
 
   const shop = await Shop.findById(shopId).populate('ownerId', 'name email phone');
   if (!shop || shop.isActive === false) {
@@ -137,6 +152,7 @@ export const getShopById = async (shopId) => {
     shop.photos = [shop.documents.shopPhoto];
   }
 
+  await setCache(cacheKey, shop, 180);
   return shop;
 };
 
@@ -180,6 +196,8 @@ export const updateShop = async (shopId, ownerId, data) => {
     );
   }
 
+  await invalidateShopCaches(shop._id, { includeBarbers: true });
+
   return shop;
 };
 
@@ -209,6 +227,8 @@ export const uploadShopPhotos = async (ownerId, files) => {
   shop.photos = updatedPhotos;
   await shop.save();
 
+  await invalidateShopCaches(shop._id);
+
   return shop;
 };
 
@@ -222,6 +242,8 @@ export const deleteShopPhoto = async (ownerId, photoUrl) => {
 
   shop.photos = (shop.photos || []).filter((url) => url !== photoUrl);
   await shop.save();
+
+  await invalidateShopCaches(shop._id);
 
   return shop;
 };
