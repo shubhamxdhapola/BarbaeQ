@@ -5,6 +5,9 @@ import { uploadAvatar } from '../middlewares/upload.js';
 
 const router = Router();
 
+router.post('/send-otp', authController.sendOtp);
+router.post('/forgot-password/send-otp', authController.forgotPasswordSendOtp);
+router.post('/reset-password', authController.resetPassword);
 router.post('/register', authController.register);
 router.post('/login', authController.login);
 router.post('/select-role', authController.selectRole);

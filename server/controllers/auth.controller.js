@@ -1,6 +1,47 @@
-import { registerSchema, loginSchema, selectRoleSchema } from '../validators/auth.validator.js';
+import { registerSchema, loginSchema, selectRoleSchema, sendOtpSchema, forgotPasswordOtpSchema, resetPasswordSchema } from '../validators/auth.validator.js';
 import * as authService from '../services/auth.service.js';
 import { formatErrorMessage } from '../utils/formatError.js';
+
+export const sendOtp = async (req, res) => {
+  try {
+    const validatedData = sendOtpSchema.parse(req.body);
+    const result = await authService.sendRegistrationOtp(validatedData);
+    return res.status(200).json(result);
+  } catch (error) {
+    console.log('Error in sendOtp controller : ', error);
+    const payload = { message: formatErrorMessage(error, 'Failed to send OTP') };
+    if (error.retryAfter) {
+      payload.retryAfter = error.retryAfter;
+    }
+    return res.status(error.statusCode || 400).json(payload);
+  }
+};
+
+export const forgotPasswordSendOtp = async (req, res) => {
+  try {
+    const validatedData = forgotPasswordOtpSchema.parse(req.body);
+    const result = await authService.sendForgotPasswordOtp(validatedData);
+    return res.status(200).json(result);
+  } catch (error) {
+    console.log('Error in forgotPasswordSendOtp controller : ', error);
+    const payload = { message: formatErrorMessage(error, 'Failed to send password reset OTP') };
+    if (error.retryAfter) {
+      payload.retryAfter = error.retryAfter;
+    }
+    return res.status(error.statusCode || 400).json(payload);
+  }
+};
+
+export const resetPassword = async (req, res) => {
+  try {
+    const validatedData = resetPasswordSchema.parse(req.body);
+    const result = await authService.resetPasswordWithOtp(validatedData);
+    return res.status(200).json(result);
+  } catch (error) {
+    console.log('Error in resetPassword controller : ', error);
+    return res.status(error.statusCode || 400).json({ message: formatErrorMessage(error, 'Failed to reset password') });
+  }
+};
 
 export const register = async (req, res) => {
   try {

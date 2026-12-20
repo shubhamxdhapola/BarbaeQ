@@ -9,7 +9,25 @@ export const registerSchema = z.object({
   phone: z.string().regex(phoneRegex, 'Phone number must be exactly 10 digits starting with 6, 7, 8, or 9'),
   password: z.string().min(1, 'Password is required'),
   role: z.enum([UserRole.CUSTOMER, UserRole.SHOP_OWNER]).optional(),
-  isConfirmingExisting: z.boolean().optional()
+  isConfirmingExisting: z.boolean().optional(),
+  otp: z.string().trim().regex(/^\d{6}$/, 'Enter a valid 6-digit OTP').optional()
+});
+
+export const sendOtpSchema = z.object({
+  email: z.string().trim().toLowerCase().email('Please enter a valid email address'),
+  name: z.string().trim().optional(),
+  phone: z.string().trim().optional(),
+  role: z.enum([UserRole.CUSTOMER, UserRole.SHOP_OWNER]).optional()
+});
+
+export const forgotPasswordOtpSchema = z.object({
+  email: z.string().trim().toLowerCase().email('Please enter a valid email address')
+});
+
+export const resetPasswordSchema = z.object({
+  email: z.string().trim().toLowerCase().email('Please enter a valid email address'),
+  otp: z.string().trim().regex(/^\d{6}$/, 'Enter a valid 6-digit OTP'),
+  newPassword: z.string().min(6, 'Password must be at least 6 characters long')
 });
 
 export const loginSchema = z.object({

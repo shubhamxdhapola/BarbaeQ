@@ -304,7 +304,16 @@ export const LoginPage = () => {
         </div>
 
         <div>
-          <label className="label" htmlFor="password">Password</label>
+          <div className="flex items-center justify-between mb-1.5">
+            <label className="label mb-0" htmlFor="password">Password</label>
+            <Link
+              to="/forgot-password"
+              onClick={() => dispatch(clearAuthError())}
+              className="text-xs font-semibold text-primary-600 hover:text-primary-500 transition-colors"
+            >
+              Forgot password?
+            </Link>
+          </div>
           <div className="relative">
             <div className="absolute inset-y-0 left-0 pl-4 flex items-center pointer-events-none">
               <Lock className="h-5 w-5 text-gray-400" />

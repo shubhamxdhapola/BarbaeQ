@@ -51,6 +51,8 @@ services:
       - JWT_EXPIRE=${JWT_EXPIRE}
       - CLIENT_URL=${CLIENT_URL}
       - REDIS_URL=${REDIS_URL}
+      - EMAIL_USER=${EMAIL_USER}
+      - EMAIL_PASSWORD=${EMAIL_PASSWORD}
       - CLOUDINARY_CLOUD_NAME=${CLOUDINARY_CLOUD_NAME}
       - CLOUDINARY_API_KEY=${CLOUDINARY_API_KEY}
       - CLOUDINARY_API_SECRET=${CLOUDINARY_API_SECRET}
@@ -132,6 +134,37 @@ services:
           sleep 2
         done
     restart: "no"
+
+  worker:
+    build:
+      context: ./server
+      dockerfile: Dockerfile
+
+    container_name: barbaeq-email-worker
+
+    command: [ "node", "workers/email.worker.js" ]
+
+    env_file:
+      - .env
+
+    environment:
+      - PORT=${PORT}
+      - NODE_ENV=${NODE_ENV}
+      - MONGODB_URI=${MONGODB_URI}
+      - JWT_SECRET=${JWT_SECRET}
+      - REDIS_URL=${REDIS_URL}
+      - EMAIL_USER=${EMAIL_USER}
+      - EMAIL_PASSWORD=${EMAIL_PASSWORD}
+
+    depends_on:
+      redis:
+        condition: service_healthy
+
+    volumes:
+      - ./server:/app
+      - server_node_modules:/app/node_modules
+
+    restart: unless-stopped
 
   redis:
     image: redis:7-alpine

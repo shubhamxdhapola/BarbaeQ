@@ -6,6 +6,7 @@ import { BarberLayout } from '../layouts/BarberLayout';
 
 import { LoginPage } from '../pages/auth/LoginPage';
 import { RegisterPage } from '../pages/auth/RegisterPage';
+import { ForgotPasswordPage } from '../pages/auth/ForgotPasswordPage';
 
 import { DashboardPage as OwnerDashboard } from '../pages/owner/DashboardPage';
 import { ShopRegistrationPage } from '../pages/owner/ShopRegistrationPage';
@@ -57,6 +58,14 @@ export const router = createBrowserRouter([
     element: (
       <GuestRoute>
         <RegisterPage />
+      </GuestRoute>
+    ),
+  },
+  {
+    path: '/forgot-password',
+    element: (
+      <GuestRoute>
+        <ForgotPasswordPage />
       </GuestRoute>
     ),
   },

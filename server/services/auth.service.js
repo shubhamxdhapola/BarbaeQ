@@ -1,7 +1,10 @@
+import crypto from 'crypto';
 import jwt from 'jsonwebtoken';
 import { User } from '../models/User.js';
 import { env } from '../config/env.js';
 import { UserRole } from '../utils/constants.js';
+import { redisConnection } from '../config/redis.js';
+import { emailQueue } from '../queues/email.queue.js';
 
 export const phoneRegex = /^[6-9]\d{9}$/;
 
@@ -29,6 +32,218 @@ export const setTokenCookie = (res, token) => {
     maxAge: 7 * 24 * 60 * 60 * 1000,
     path: '/'
   });
+};
+
+const getOtpKeys = (namespace, email) => ({
+  otpKey: `otp:${namespace}:${email}`,
+  attemptsKey: `otp:${namespace}:attempts:${email}`,
+  sendsKey: `otp:${namespace}:sends:${email}`,
+  cooldownKey: `otp:${namespace}:cooldown:${email}`,
+});
+
+const issueEmailOtp = async (namespace, email) => {
+  if (!redisConnection || !emailQueue) {
+    const error = new Error('Email verification service is unavailable');
+    error.statusCode = 503;
+    throw error;
+  }
+
+  const { otpKey, attemptsKey, sendsKey, cooldownKey } = getOtpKeys(namespace, email);
+  const cooldownLeft = await redisConnection.ttl(cooldownKey);
+  if (cooldownLeft > 0) {
+    const error = new Error(`Please wait ${cooldownLeft}s before resending OTP`);
+    error.statusCode = 429;
+    error.retryAfter = cooldownLeft;
+    throw error;
+  }
+
+  const currentSends = Number((await redisConnection.get(sendsKey)) || 0);
+  if (currentSends >= 6) {
+    const error = new Error('Maximum OTP resend limit reached. Please try again later');
+    error.statusCode = 429;
+    throw error;
+  }
+
+  const otp = crypto.randomInt(100000, 1000000).toString();
+  const totalSends = await redisConnection.incr(sendsKey);
+  if (totalSends === 1) {
+    await redisConnection.expire(sendsKey, 1800);
+  }
+
+  await redisConnection.set(otpKey, otp, 'EX', 300);
+  await redisConnection.set(cooldownKey, '1', 'EX', 120);
+  await redisConnection.del(attemptsKey);
+
+  return { otp, totalSends };
+};
+
+const verifyEmailOtp = async (namespace, email, submittedOtp) => {
+  if (!redisConnection) {
+    const error = new Error('Email verification service is unavailable');
+    error.statusCode = 503;
+    throw error;
+  }
+
+  const { otpKey, attemptsKey } = getOtpKeys(namespace, email);
+  const savedOtp = await redisConnection.get(otpKey);
+  if (!savedOtp) {
+    const error = new Error('OTP expired or not requested');
+    error.statusCode = 400;
+    throw error;
+  }
+
+  if (savedOtp !== (submittedOtp || '').trim()) {
+    const attempts = await redisConnection.incr(attemptsKey);
+    if (attempts === 1) {
+      await redisConnection.expire(attemptsKey, 300);
+    }
+    if (attempts >= 5) {
+      await redisConnection.del(otpKey, attemptsKey);
+      const error = new Error('Maximum incorrect OTP attempts reached. Please request a new OTP');
+      error.statusCode = 429;
+      throw error;
+    }
+    const error = new Error(`Invalid OTP. ${5 - attempts} attempt(s) left`);
+    error.statusCode = 400;
+    throw error;
+  }
+};
+
+const clearEmailOtp = async (namespace, email) => {
+  if (!redisConnection) return;
+  const { otpKey, attemptsKey, sendsKey, cooldownKey } = getOtpKeys(namespace, email);
+  await redisConnection.del(otpKey, attemptsKey, sendsKey, cooldownKey);
+};
+
+export const sendRegistrationOtp = async (data) => {
+  const cleanEmail = (data.email || '').toLowerCase().trim();
+  const cleanPhone = (data.phone || '').trim();
+  const targetRole = data.role || UserRole.CUSTOMER;
+
+  if (!cleanEmail) {
+    const error = new Error('Email is required');
+    error.statusCode = 400;
+    throw error;
+  }
+
+  if (cleanPhone) {
+    if (!phoneRegex.test(cleanPhone)) {
+      const error = new Error('Phone number must be exactly 10 digits starting with 6, 7, 8, or 9');
+      error.statusCode = 400;
+      throw error;
+    }
+
+    const existingUserByPhone = await User.findOne({ phone: cleanPhone });
+    if (existingUserByPhone) {
+      const roleLabel = targetRole === UserRole.SHOP_OWNER ? 'Shop Owner' : 'Customer';
+      if (existingUserByPhone.hasRole(targetRole)) {
+        const error = new Error(`An account with phone number ${cleanPhone} is already registered as a ${roleLabel}. Please sign in.`);
+        error.statusCode = 409;
+        throw error;
+      }
+
+      return {
+        requiresPasswordConfirmation: true,
+        phone: cleanPhone,
+        targetRole,
+        message: `An account with phone number ${cleanPhone} already exists. Please enter your existing password to add ${roleLabel} access.`
+      };
+    }
+  }
+
+  const existingUserByEmail = await User.findOne({ email: cleanEmail });
+  if (existingUserByEmail) {
+    const error = new Error('An account with this email address already exists.');
+    error.statusCode = 409;
+    throw error;
+  }
+
+  const { otp, totalSends } = await issueEmailOtp('register', cleanEmail);
+
+  await emailQueue.add('otp-email', {
+    email: cleanEmail,
+    name: (data.name || '').trim() || 'User',
+    otp,
+  });
+
+  return {
+    message: 'OTP sent to your email',
+    resendAfter: 120,
+    resendsLeft: Math.max(0, 6 - totalSends),
+  };
+};
+
+export const sendForgotPasswordOtp = async (data) => {
+  const cleanEmail = (data.email || '').toLowerCase().trim();
+  if (!cleanEmail) {
+    const error = new Error('Email is required');
+    error.statusCode = 400;
+    throw error;
+  }
+
+  const user = await User.findOne({ email: cleanEmail });
+  if (!user) {
+    const error = new Error('No account found with this email address.');
+    error.statusCode = 404;
+    throw error;
+  }
+
+  if (!user.isActive) {
+    const error = new Error('Your account has been deactivated');
+    error.statusCode = 403;
+    throw error;
+  }
+
+  const { otp, totalSends } = await issueEmailOtp('reset', cleanEmail);
+
+  await emailQueue.add('password-reset-otp-email', {
+    email: cleanEmail,
+    name: user.name,
+    otp,
+  });
+
+  return {
+    message: 'Password reset OTP sent to your email',
+    resendAfter: 120,
+    resendsLeft: Math.max(0, 6 - totalSends),
+  };
+};
+
+export const resetPasswordWithOtp = async (data) => {
+  const cleanEmail = (data.email || '').toLowerCase().trim();
+  if (!cleanEmail) {
+    const error = new Error('Email is required');
+    error.statusCode = 400;
+    throw error;
+  }
+
+  if (!data.newPassword || data.newPassword.length < 6) {
+    const error = new Error('Password must be at least 6 characters long');
+    error.statusCode = 400;
+    throw error;
+  }
+
+  await verifyEmailOtp('reset', cleanEmail, data.otp);
+
+  const user = await User.findOne({ email: cleanEmail }).select('+password');
+  if (!user) {
+    const error = new Error('No account found with this email address.');
+    error.statusCode = 404;
+    throw error;
+  }
+
+  if (!user.isActive) {
+    const error = new Error('Your account has been deactivated');
+    error.statusCode = 403;
+    throw error;
+  }
+
+  user.password = data.newPassword;
+  await user.save();
+
+  await clearEmailOtp('reset', cleanEmail);
+
+  return { message: 'Password reset successfully. Please sign in with your new password.' };
 };
 
 export const register = async (data) => {
@@ -104,6 +319,8 @@ export const register = async (data) => {
     throw error;
   }
 
+  await verifyEmailOtp('register', cleanEmail, data.otp);
+
   const user = await User.create({
     name: data.name.trim(),
     email: cleanEmail,
@@ -111,6 +328,26 @@ export const register = async (data) => {
     password: data.password,
     roles: [{ role: targetRole, isActive: true, addedAt: new Date() }]
   });
+
+  await clearEmailOtp('register', cleanEmail);
+
+  if (emailQueue && cleanEmail) {
+    try {
+      await emailQueue.add(
+        'welcome-email',
+        {
+          name: user.name,
+          email: cleanEmail,
+          userId: user._id.toString(),
+        },
+        {
+          jobId: `welcome-${user._id}`,
+        }
+      );
+    } catch (queueError) {
+      console.error('Failed to enqueue welcome email:', queueError.message);
+    }
+  }
 
   const activeRole = targetRole;
   const token = generateToken(user._id.toString(), activeRole);

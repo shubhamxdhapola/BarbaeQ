@@ -1,5 +1,8 @@
 export const API_PATHS = {
   AUTH: {
+    SEND_OTP: '/api/auth/send-otp',
+    FORGOT_PASSWORD_OTP: '/api/auth/forgot-password/send-otp',
+    RESET_PASSWORD: '/api/auth/reset-password',
     REGISTER: '/api/auth/register',
     LOGIN: '/api/auth/login',
     SELECT_ROLE: '/api/auth/select-role',
